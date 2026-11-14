@@ -1,34 +1,58 @@
 #!/usr/bin/env bash
-# ==========================================================================
-# ironclad pre-push: refuse a push whose commits fail scripts/check-shell.sh.
-#
-# Input:  git's pre-push lines on stdin: <local ref> <local sha> <remote ref> <remote sha>.
-# Output: check-shell.sh's failure lines, then one refusal line, on stderr.
-# Exits:  0 every pushed commit passes (or only deletions), 1 refused.
-# Turn on once per clone: git config core.hooksPath .githooks
-# ==========================================================================
+# pre-push: every commit the push carries (rev-list <tip> --not --remotes <old remote tip>) is rebuilt from its blobs
+# and must pass scripts/check-shell.sh, or the push is refused. Turn on: git config core.hooksPath .githooks
 set -uo pipefail
 
+max_bytes=$((16 * 1024 * 1024))
 repo=$(git rev-parse --show-toplevel) || exit 1
 check="$repo/scripts/check-shell.sh"
-zero=0000000000000000000000000000000000000000
+work=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$work"' EXIT
 status=0
 
-# why: the commit is checked, never the working tree, so an unstaged fix
-# cannot wave through a pushed commit that still fails.
-while read -r _ local_sha _ _; do
-  [[ "$local_sha" == "$zero" || -z "$local_sha" ]] && continue
-  tree=$(mktemp -d) || exit 1
-  if git archive "$local_sha" | tar -x -C "$tree"; then
-    if ! bash "$check" "$tree" >&2; then
-      echo "pre-push: ${local_sha:0:12} fails scripts/check-shell.sh, push refused" >&2
-      status=1
+refuse() { echo "pre-push: ${1:0:12} $2, push refused" >&2; status=1; }
+
+# why: blobs, never git archive, whose export-ignore and export-subst can hide or rewrite a file GitHub serves as is.
+unpack() {
+  local commit=$1 dir=$2 row meta path mode blob size total=0
+  local -a rows=()
+  while IFS= read -r -d '' row; do rows+=("$row"); done < <(git ls-tree -r -l -z --full-tree "$commit")
+  for row in "${rows[@]}"; do
+    meta=${row%%$'\t'*}
+    size=${meta##* }
+    [[ "$size" =~ ^[0-9]+$ ]] && total=$((total + size))
+  done
+  (( total <= max_bytes )) || { echo "tree is $total bytes, over $max_bytes" >&2; return 1; }
+  for row in "${rows[@]}"; do
+    meta=${row%%$'\t'*} path=${row#*$'\t'}
+    read -r mode _ blob _ <<<"$meta"
+    [[ "$mode" == 100644 || "$mode" == 100755 ]] || continue
+    if [[ "$path" == /* || "/$path/" == */../* || "/$path/" == */.git/* ]]; then
+      echo "path $path leaves the tree" >&2
+      return 1
     fi
-  else
-    echo "pre-push: could not read ${local_sha:0:12}, push refused" >&2
-    status=1
+    mkdir -p "$dir/$(dirname "$path")" || return 1
+    git cat-file blob "$blob" > "$dir/$path" || return 1
+  done
+}
+
+while read -r _ local_sha _ remote_sha; do
+  [[ "$local_sha" =~ ^0+$ ]] && continue
+  exclude=(--not --remotes)
+  if [[ ! "$remote_sha" =~ ^0+$ ]] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    exclude+=("$remote_sha")
   fi
-  rm -rf -- "$tree"
+  mapfile -t commits < <(git rev-list "$local_sha" "${exclude[@]}")
+  for commit in "${commits[@]}"; do
+    dir="$work/$commit"
+    [[ -d "$dir" ]] && continue
+    mkdir "$dir" || exit 1
+    if ! unpack "$commit" "$dir"; then
+      refuse "$commit" "could not be rebuilt"
+    elif ! bash "$check" "$dir" >&2 </dev/null; then
+      refuse "$commit" "fails scripts/check-shell.sh"
+    fi
+  done
 done
 
 exit "$status"

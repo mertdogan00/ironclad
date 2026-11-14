@@ -72,8 +72,9 @@ After a run, fetch the **read-only** checker and see what passed — it changes 
 curl -fsSL https://raw.githubusercontent.com/mertdogan00/ironclad/main/check.sh | sudo bash
 ```
 
-Rather check what you run first? The current `check.sh` has sha256
-`3936e32b0754b7c9eebddc6ed469882c271229773606f7812d668618f2e8f951`, so download, verify, then run:
+Rather check what you run first? Download, compare against the sha256 below, then run. This catches a
+broken download, or a `check.sh` that changed after you read this page; it can't vouch for this page itself.
+The current check.sh sha256 is `3936e32b0754b7c9eebddc6ed469882c271229773606f7812d668618f2e8f951`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mertdogan00/ironclad/main/check.sh -o check.sh
@@ -317,6 +318,15 @@ This is a single bash file — edit `init.sh` directly. After changes:
 bash -n init.sh      # syntax check
 shellcheck init.sh   # linter (should be clean)
 ```
+
+`scripts/check-shell.sh` runs both on every script, plus the README's `check.sh` sha256 check. Turn on the
+pre-push hook once per clone, so every pushed commit has to pass it:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Change `check.sh`? Update its sha256 above (both places) in the same commit, or the push is refused.
 
 Functional testing must happen on a real Debian 13 target (no apt/systemctl on macOS).
 
