@@ -72,6 +72,14 @@ After a run, fetch the **read-only** checker and see what passed — it changes 
 curl -fsSL https://raw.githubusercontent.com/mertdogan00/ironclad/main/check.sh | sudo bash
 ```
 
+Rather check what you run first? The current `check.sh` has sha256
+`3936e32b0754b7c9eebddc6ed469882c271229773606f7812d668618f2e8f951`, so download, verify, then run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mertdogan00/ironclad/main/check.sh -o check.sh
+echo "3936e32b0754b7c9eebddc6ed469882c271229773606f7812d668618f2e8f951  check.sh" | sha256sum -c - && sudo bash check.sh
+```
+
 It walks the same ground `init.sh` covers — NTP, firewall, SSH hardening, fail2ban,
 sysctl, `/tmp` lockdown, auditd, Docker — and prints a ✓/✗ per item plus a
 `passed · failed · skipped` summary, so you can tell at a glance what's solid and

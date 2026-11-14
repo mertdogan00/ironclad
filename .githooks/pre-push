@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# ironclad pre-push: refuse a push whose commits fail scripts/check-shell.sh.
+#
+# Input:  git's pre-push lines on stdin: <local ref> <local sha> <remote ref> <remote sha>.
+# Output: check-shell.sh's failure lines, then one refusal line, on stderr.
+# Exits:  0 every pushed commit passes (or only deletions), 1 refused.
+# Turn on once per clone: git config core.hooksPath .githooks
+# ==========================================================================
+set -uo pipefail
+
+repo=$(git rev-parse --show-toplevel) || exit 1
+check="$repo/scripts/check-shell.sh"
+zero=0000000000000000000000000000000000000000
+status=0
+
+# why: the commit is checked, never the working tree, so an unstaged fix
+# cannot wave through a pushed commit that still fails.
+while read -r _ local_sha _ _; do
+  [[ "$local_sha" == "$zero" || -z "$local_sha" ]] && continue
+  tree=$(mktemp -d) || exit 1
+  if git archive "$local_sha" | tar -x -C "$tree"; then
+    if ! bash "$check" "$tree" >&2; then
+      echo "pre-push: ${local_sha:0:12} fails scripts/check-shell.sh, push refused" >&2
+      status=1
+    fi
+  else
+    echo "pre-push: could not read ${local_sha:0:12}, push refused" >&2
+    status=1
+  fi
+  rm -rf -- "$tree"
+done
+
+exit "$status"
