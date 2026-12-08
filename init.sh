@@ -111,6 +111,11 @@ require_root() {
   fi
 }
 
+# Die unless $1 is a 64-hex SHA-256; $2 names it in the message.
+require_sha256() {
+  [[ "$1" =~ ^[0-9a-fA-F]{64}$ ]] || die "$2 must be a SHA-256 of 64 hex characters"
+}
+
 #endregion
 
 #region system — reusable system operations (apt, config files, services…)
@@ -133,11 +138,12 @@ ensure_packages() {
 
 fetch_verified() (
   local url="$1" sha256="$2" dest="$3" tmp actual
-  [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || die "expected SHA-256 for ${url} is not 64 hex characters"
+  require_sha256 "$sha256" "the expected hash for ${url}"
   tmp=$(mktemp -- "${dest}.XXXXXX") || die "could not create installer temp file for ${url}"
   trap 'rm -f -- "$tmp"' EXIT
 
-  if ! curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 -o "$tmp" -- "$url"; then
+  if ! curl -fsSL --retry 3 --retry-delay 2 --retry-max-time 900 --connect-timeout 15 --max-time 300 \
+    -o "$tmp" -- "$url"; then
     die "could not download installer from ${url}"
   fi
   if ! actual=$(sha256sum < "$tmp"); then
@@ -779,10 +785,10 @@ auditd() {
 #region optional — docker · shell · monitoring
 
 # 15. Docker engine (optional): docker-install's installer at a pinned commit, run only after its
-#     SHA-256 matches DOCKER_INSTALL_SHA256, then add the login user
-#     to the docker group. NB: docker `-p` publishing bypasses ufw (writes iptables directly);
-#     left as-is on purpose (caller is aware). `type -P` is used (not `command -v`) because this
-#     function is named `docker` and would otherwise shadow the lookup.
+#     SHA-256 matches DOCKER_INSTALL_SHA256, then add the login user to the docker group. NB:
+#     docker `-p` publishing bypasses ufw (writes iptables directly); left as-is on purpose
+#     (caller is aware). `type -P` is used (not `command -v`) because this function is named
+#     `docker` and would otherwise shadow the lookup.
 docker() {
   step "Docker"
 
@@ -949,8 +955,16 @@ k3s() {
     server|agent) ;;
     *) die "K3S_ROLE must be 'server' or 'agent' (got '${K3S_ROLE}')" ;;
   esac
-  # Refuse an unpinned version before any k3s step touches the host (ufw rules included).
-  [[ -n "$K3S_INSTALL_SHA256" ]] || die "K3S_INSTALL_SHA256 is required for K3S_VERSION=${K3S_VERSION}"
+
+  # The installer runs only when the node service is not up, and then a missing or malformed pin
+  # is refused before any k3s step touches the host (ufw rules included).
+  local svc="k3s" running=no
+  [[ "$K3S_ROLE" == "agent" ]] && svc="k3s-agent"
+  if systemctl is-active --quiet "$svc" 2>/dev/null; then
+    running=yes
+  else
+    require_sha256 "$K3S_INSTALL_SHA256" "K3S_INSTALL_SHA256 (for K3S_VERSION=${K3S_VERSION})"
+  fi
 
   # cluster ports, opened to the trusted private network ONLY (never the world). ufw is already active
   # (firewall step ran earlier); with no CIDR we leave ufw alone and rely on the cloud security group.
@@ -977,9 +991,7 @@ k3s() {
   fi
 
   # already a node? leave it. Real-state idempotency: re-running with new env does not reinstall.
-  local svc="k3s"
-  [[ "$K3S_ROLE" == "agent" ]] && svc="k3s-agent"
-  if systemctl is-active --quiet "$svc" 2>/dev/null; then
+  if [[ "$running" == "yes" ]]; then
     ok "k3s ${K3S_ROLE} already running (${svc})"
     return
   fi

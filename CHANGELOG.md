@@ -14,11 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- With `K3S_ROLE` set, a `K3S_VERSION` other than `v1.36.3+k3s1` now needs `K3S_INSTALL_SHA256`:
-  without it the k3s step refuses before it touches ufw or the installer. An empty `K3S_VERSION` now
-  means `v1.36.3+k3s1`, no longer the installer's "stable" channel.
-- The installers are fetched with retries and connect and total timeouts, and an expected SHA-256
-  that is not 64 hex characters is refused before the download.
+- With `K3S_ROLE` set on a host whose node service is not running, a `K3S_VERSION` other than
+  `v1.36.3+k3s1` now needs `K3S_INSTALL_SHA256`: without a 64-hex value the k3s step refuses
+  before it touches ufw or the installer. An empty `K3S_VERSION` now means `v1.36.3+k3s1`, no
+  longer the installer's "stable" channel.
+- The installers are fetched with up to 3 retries inside a 15-minute window, a connect timeout and
+  a per-attempt timeout, and an expected SHA-256 that is not 64 hex characters is refused before
+  the download.
 
 ### Fixed
 
