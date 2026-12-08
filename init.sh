@@ -133,10 +133,11 @@ ensure_packages() {
 
 fetch_verified() (
   local url="$1" sha256="$2" dest="$3" tmp actual
+  [[ "$sha256" =~ ^[0-9a-fA-F]{64}$ ]] || die "expected SHA-256 for ${url} is not 64 hex characters"
   tmp=$(mktemp -- "${dest}.XXXXXX") || die "could not create installer temp file for ${url}"
   trap 'rm -f -- "$tmp"' EXIT
 
-  if ! curl -fsSL -o "$tmp" -- "$url"; then
+  if ! curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 -o "$tmp" -- "$url"; then
     die "could not download installer from ${url}"
   fi
   if ! actual=$(sha256sum < "$tmp"); then
@@ -777,7 +778,8 @@ auditd() {
 
 #region optional — docker · shell · monitoring
 
-# 15. Docker engine (optional) — official get.docker.com installer, then add the login user
+# 15. Docker engine (optional): docker-install's installer at a pinned commit, run only after its
+#     SHA-256 matches DOCKER_INSTALL_SHA256, then add the login user
 #     to the docker group. NB: docker `-p` publishing bypasses ufw (writes iptables directly);
 #     left as-is on purpose (caller is aware). `type -P` is used (not `command -v`) because this
 #     function is named `docker` and would otherwise shadow the lookup.
@@ -789,7 +791,7 @@ docker() {
     return
   fi
 
-  # engine — official convenience script (enables + starts the service itself)
+  # engine: the pinned, checked installer (enables + starts the service itself)
   if type -P docker >/dev/null 2>&1; then
     ok "docker already installed"
   else
@@ -947,6 +949,8 @@ k3s() {
     server|agent) ;;
     *) die "K3S_ROLE must be 'server' or 'agent' (got '${K3S_ROLE}')" ;;
   esac
+  # Refuse an unpinned version before any k3s step touches the host (ufw rules included).
+  [[ -n "$K3S_INSTALL_SHA256" ]] || die "K3S_INSTALL_SHA256 is required for K3S_VERSION=${K3S_VERSION}"
 
   # cluster ports, opened to the trusted private network ONLY (never the world). ufw is already active
   # (firewall step ran earlier); with no CIDR we leave ufw alone and rely on the cloud security group.
@@ -981,7 +985,7 @@ k3s() {
   fi
 
   # assemble the install command: role first, then role-specific flags. Secrets ride the args, and the
-  # version (if pinned) rides INSTALL_K3S_VERSION for the get.k3s.io installer.
+  # version rides INSTALL_K3S_VERSION for the pinned, checked installer of that tag.
   local -a exec_args=("$K3S_ROLE")
   [[ -n "$K3S_NODE_IP" ]] && exec_args+=("--node-ip" "$K3S_NODE_IP")
 
@@ -1008,14 +1012,13 @@ k3s() {
   [[ -n "$K3S_EXTRA_ARGS" ]] && exec_args+=($K3S_EXTRA_ARGS)
 
   local installer_dir installer_url="https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION//+/%2B}/install.sh"
-  [[ -n "$K3S_INSTALL_SHA256" ]] || die "K3S_INSTALL_SHA256 is required for K3S_VERSION=${K3S_VERSION}"
 
   info "installing k3s (${K3S_ROLE}${K3S_VERSION:+ ${K3S_VERSION}}) via its pinned installer (sha256 checked)…"
 
   # ironclad drives k3s via FLAGS (exec_args); its control vars share the K3S_
   # prefix with real k3s env vars (k3s reads K3S_CLUSTER_INIT as a bool and dies
-  # on "yes"). Strip them so the get.k3s.io installer does not capture them into
-  # the service env. K3S_VERSION is kept — the install line below still uses it.
+  # on "yes"). Strip them so the k3s installer does not capture them into the
+  # service env. K3S_VERSION is kept: the install line below still uses it.
   unset K3S_ROLE K3S_CLUSTER_INIT K3S_NODE_IP K3S_TAINT_SERVER K3S_TRUSTED_CIDR K3S_EXTRA_ARGS K3S_URL K3S_TOKEN
 
   (

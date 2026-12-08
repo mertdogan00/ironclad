@@ -113,7 +113,7 @@ Everything is set through environment variables. **Only two are required:**
 | `SETUP_SHELL` | — | `yes` | Colored prompt + aliases for the login user. `no` to skip. |
 | `K3S_ROLE` | - | *(none)* | `server` or `agent`. Empty skips k3s entirely (ironclad just hardens); setting it makes the host a Kubernetes node. |
 | `K3S_VERSION` | - | `v1.36.3+k3s1` | Exact k3s version for reproducible nodes. The installer of that tag is fetched and run only after its SHA-256 matches `K3S_INSTALL_SHA256`. |
-| `K3S_INSTALL_SHA256` | - | set for `v1.36.3+k3s1` | Expected SHA-256 of the k3s installer. Required for any other `K3S_VERSION`, or the run refuses. |
+| `K3S_INSTALL_SHA256` | - | set for `v1.36.3+k3s1` | Expected SHA-256 of the k3s installer, fetched from `https://raw.githubusercontent.com/k3s-io/k3s/<K3S_VERSION>/install.sh` (`+` sent as `%2B`). Required for any other `K3S_VERSION`, or the run refuses. |
 | `K3S_URL` | - | *(none)* | `https://<server-private-ip>:6443`. Required for an `agent` or a joining `server`. |
 | `K3S_TOKEN` | - | *(none)* | Cluster join secret. Required for an `agent` or a joining `server`. |
 | `K3S_CLUSTER_INIT` | - | `no` | `yes` on the **first** server only, to start the embedded-etcd HA cluster. |
