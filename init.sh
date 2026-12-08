@@ -56,6 +56,9 @@ DISK_MOUNT_OPTS="${DISK_MOUNT_OPTS:-defaults,nofail}" # nofail = box still boots
 INSTALL_DOCKER="${INSTALL_DOCKER:-yes}"            # install docker engine (set to "no" to skip step 15)
 DOCKER_LOG_MAX_SIZE="${DOCKER_LOG_MAX_SIZE:-50m}"  # per-container log size before it rotates (json-file)
 DOCKER_LOG_MAX_FILE="${DOCKER_LOG_MAX_FILE:-3}"    # how many rotated log files to keep per container
+# A pinned commit's installer stays fixed, while get.docker.com can change.
+DOCKER_INSTALL_URL="${DOCKER_INSTALL_URL:-https://raw.githubusercontent.com/docker/docker-install/8ad27bd3ac871feabe62f1d926c4067800c1732f/install.sh}"
+DOCKER_INSTALL_SHA256="${DOCKER_INSTALL_SHA256:-77f623a9f23857ebc45a50e37696fc406e3a60bda4ef17399444f792ecf8895d}"
 
 # --- shell ---
 SETUP_SHELL="${SETUP_SHELL:-yes}"        # colored prompt + aliases for the login user ("no" = skip step 16)
@@ -65,7 +68,11 @@ SETUP_SHELL="${SETUP_SHELL:-yes}"        # colored prompt + aliases for the logi
 # empty and ironclad just hardens (k3s is never touched). Generic and provider-agnostic: every value
 # arrives via env (cloud-init / user-data on AWS, GCP, Azure or bare metal), so no secret is baked in.
 K3S_ROLE="${K3S_ROLE:-}"                    # "server" | "agent"  (empty = skip k3s entirely)
-K3S_VERSION="${K3S_VERSION:-}"              # pin an exact version e.g. v1.31.4+k3s1 (empty = installer "stable")
+K3S_VERSION="${K3S_VERSION:-v1.36.3+k3s1}"  # exact version to install
+K3S_INSTALL_SHA256="${K3S_INSTALL_SHA256:-}" # required for a version other than v1.36.3+k3s1
+if [[ "$K3S_VERSION" == "v1.36.3+k3s1" ]]; then
+  K3S_INSTALL_SHA256="${K3S_INSTALL_SHA256:-46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad}"
+fi
 K3S_URL="${K3S_URL:-}"                      # https://<server-private-ip>:6443 (required for an agent or joining server)
 K3S_TOKEN="${K3S_TOKEN:-}"                  # cluster join secret (required for an agent or joining server)
 K3S_CLUSTER_INIT="${K3S_CLUSTER_INIT:-no}" # "yes" on the FIRST server only: start the embedded-etcd HA cluster
@@ -123,6 +130,25 @@ ensure_packages() {
   apt-get install -y -qq "${missing[@]}"
   ok "installed: ${missing[*]}"
 }
+
+fetch_verified() (
+  local url="$1" sha256="$2" dest="$3" tmp actual
+  tmp=$(mktemp -- "${dest}.XXXXXX") || die "could not create installer temp file for ${url}"
+  trap 'rm -f -- "$tmp"' EXIT
+
+  if ! curl -fsSL -o "$tmp" -- "$url"; then
+    die "could not download installer from ${url}"
+  fi
+  if ! actual=$(sha256sum < "$tmp"); then
+    die "could not compute installer SHA-256 for ${url}"
+  fi
+  if [[ "${actual%% *}" != "${sha256,,}" ]]; then
+    die "installer SHA-256 mismatch for ${url}"
+  fi
+
+  chmod 0700 -- "$tmp" || die "could not set installer permissions for ${url}"
+  mv -fT -- "$tmp" "$dest" || die "could not move verified installer from ${url} to ${dest}"
+)
 
 #endregion
 
@@ -767,8 +793,14 @@ docker() {
   if type -P docker >/dev/null 2>&1; then
     ok "docker already installed"
   else
-    info "installing docker via get.docker.com…"
-    curl -fsSL https://get.docker.com | sh >/dev/null
+    info "installing docker via the pinned docker-install installer (sha256 checked)…"
+    local installer_dir
+    (
+      installer_dir=$(mktemp -d) || die "could not create installer directory for ${DOCKER_INSTALL_URL}"
+      trap 'rm -rf -- "$installer_dir"' EXIT
+      fetch_verified "$DOCKER_INSTALL_URL" "$DOCKER_INSTALL_SHA256" "${installer_dir}/install.sh"
+      sh "${installer_dir}/install.sh" >/dev/null
+    )
     ok "docker installed"
   fi
 
@@ -975,7 +1007,10 @@ k3s() {
   # shellcheck disable=SC2206
   [[ -n "$K3S_EXTRA_ARGS" ]] && exec_args+=($K3S_EXTRA_ARGS)
 
-  info "installing k3s (${K3S_ROLE}${K3S_VERSION:+ ${K3S_VERSION}}) via get.k3s.io…"
+  local installer_dir installer_url="https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION//+/%2B}/install.sh"
+  [[ -n "$K3S_INSTALL_SHA256" ]] || die "K3S_INSTALL_SHA256 is required for K3S_VERSION=${K3S_VERSION}"
+
+  info "installing k3s (${K3S_ROLE}${K3S_VERSION:+ ${K3S_VERSION}}) via its pinned installer (sha256 checked)…"
 
   # ironclad drives k3s via FLAGS (exec_args); its control vars share the K3S_
   # prefix with real k3s env vars (k3s reads K3S_CLUSTER_INIT as a bool and dies
@@ -983,12 +1018,14 @@ k3s() {
   # the service env. K3S_VERSION is kept — the install line below still uses it.
   unset K3S_ROLE K3S_CLUSTER_INIT K3S_NODE_IP K3S_TAINT_SERVER K3S_TRUSTED_CIDR K3S_EXTRA_ARGS K3S_URL K3S_TOKEN
 
-  if [[ -n "$K3S_VERSION" ]]; then
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - "${exec_args[@]}" >/dev/null
-  else
-    curl -sfL https://get.k3s.io | sh -s - "${exec_args[@]}" >/dev/null
-  fi
-  ok "k3s ${K3S_ROLE} installed & started (${svc})"
+  (
+    installer_dir=$(mktemp -d) || die "could not create installer directory for ${installer_url}"
+    trap 'rm -rf -- "$installer_dir"' EXIT
+    fetch_verified "$installer_url" "$K3S_INSTALL_SHA256" "${installer_dir}/install.sh"
+    unset K3S_INSTALL_SHA256
+    INSTALL_K3S_VERSION="$K3S_VERSION" sh "${installer_dir}/install.sh" "${exec_args[@]}" >/dev/null
+  )
+  ok "k3s ${exec_args[0]} installed & started (${svc})"
 }
 
 #endregion

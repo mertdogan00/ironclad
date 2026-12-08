@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Added `git`, `make`, `unzip`, `rsync`, `tree`, `ripgrep`, and `dnsutils` to the baseline packages
   installed on every host.
 
+### Fixed
+
+- The k3s step no longer dies on its final message after the installer ran.
+
+### Security
+
+- The Docker and k3s installers are fetched from pinned sources and run only after their SHA-256
+  matches; `K3S_VERSION` now defaults to `v1.36.3+k3s1`.
+
 ### Planned
 
 - Step 18, monitoring: cron health-check (disk / CPU / RAM / service) to a webhook or mail alert

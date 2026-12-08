@@ -108,9 +108,12 @@ Everything is set through environment variables. **Only two are required:**
 | `INSTALL_DOCKER` | — | `yes` | Install Docker + add the user to the `docker` group. `no` to skip. |
 | `DOCKER_LOG_MAX_SIZE` | — | `50m` | Per-container log size before it rotates (`json-file` driver). |
 | `DOCKER_LOG_MAX_FILE` | — | `3` | How many rotated log files to keep per container. |
+| `DOCKER_INSTALL_URL` | - | docker-install's `install.sh` at a pinned commit | Where the Docker installer is fetched from. It runs only after its SHA-256 matches `DOCKER_INSTALL_SHA256`. |
+| `DOCKER_INSTALL_SHA256` | - | the pinned installer's SHA-256 | Expected SHA-256 of the Docker installer; the run refuses on a mismatch. Change it together with `DOCKER_INSTALL_URL`. |
 | `SETUP_SHELL` | — | `yes` | Colored prompt + aliases for the login user. `no` to skip. |
 | `K3S_ROLE` | - | *(none)* | `server` or `agent`. Empty skips k3s entirely (ironclad just hardens); setting it makes the host a Kubernetes node. |
-| `K3S_VERSION` | - | *(stable)* | Pin an exact k3s version (e.g. `v1.31.4+k3s1`) for reproducible nodes. |
+| `K3S_VERSION` | - | `v1.36.3+k3s1` | Exact k3s version for reproducible nodes. The installer of that tag is fetched and run only after its SHA-256 matches `K3S_INSTALL_SHA256`. |
+| `K3S_INSTALL_SHA256` | - | set for `v1.36.3+k3s1` | Expected SHA-256 of the k3s installer. Required for any other `K3S_VERSION`, or the run refuses. |
 | `K3S_URL` | - | *(none)* | `https://<server-private-ip>:6443`. Required for an `agent` or a joining `server`. |
 | `K3S_TOKEN` | - | *(none)* | Cluster join secret. Required for an `agent` or a joining `server`. |
 | `K3S_CLUSTER_INIT` | - | `no` | `yes` on the **first** server only, to start the embedded-etcd HA cluster. |
@@ -188,7 +191,8 @@ K3S_TRUSTED_CIDR="10.0.0.0/16" INSTALL_DOCKER=no \
 sudo -E bash init.sh
 ```
 
-Pin `K3S_VERSION` (e.g. `v1.31.4+k3s1`) across all nodes so a cluster is reproducible, and set
+Keep `K3S_VERSION` the same across all nodes so a cluster is reproducible (another version than
+the default `v1.36.3+k3s1` needs its installer's `K3S_INSTALL_SHA256`), and set
 `K3S_NODE_IP` to the node's private address when you want node-to-node traffic on the provider
 network rather than the pod overlay.
 
